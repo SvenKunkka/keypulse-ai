@@ -32,3 +32,9 @@ The plugin reports `g_led_config` coordinates, matrix row/column and the base
 layer keycode for every RGB LED. The control panel uses that information to
 draw a clickable physical layout and sends a temporary locator blink after a
 key is selected.
+
+Keep the QMK default `RAW_HID_BUFFER_SIZE = 32`: the desktop host writes
+32-byte payloads, and the firmware validates the first 32 bytes of every
+report (larger reports are tolerated but not produced by the current host
+writer). The firmware also answers `PING` with `PONG` so the host heartbeat
+keeps the 150 s inactivity watchdog from clearing live indicators.

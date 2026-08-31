@@ -14,12 +14,26 @@ const STATE_IDS: Record<StateName, AgentState> = {
   offline: AgentState.Offline,
 };
 
+/** States that may legitimately outlive sessionTimeoutMs (long tool calls,
+ *  long-running approvals). They use activeTimeoutMs instead. */
+const ACTIVE_STATES = new Set<StateName>(['thinking', 'tool-running', 'waiting-approval', 'waiting-user']);
+/** PING heartbeat period. Must stay well below the firmware host-timeout
+ *  watchdog (KEYPULSE_HOST_TIMEOUT_MS / CONFIG_KEYPULSE_HOST_TIMEOUT_MS). */
+const HEARTBEAT_INTERVAL_MS = 30_000;
+/** A PING that goes unanswered for this long marks the link suspect. */
+const HEARTBEAT_LOST_MS = 90_000;
+const PREVIEW_TTL_MS = 2200;
+
 export class KeyPulseEngine extends EventEmitter {
   private seq = 0;
   private events = new Map<string, AgentEvent>();
   private staleSlots = new Set<number>();
   private seenEventIds = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
+  private heartbeatTimer: NodeJS.Timeout | null = null;
+  private lastPong = 0;
+  private heartbeatLost = false;
+  private previewGen = 0;
   private capabilities: DeviceCapabilities;
 
   constructor(private config: AppConfig, private transport: Transport) {
@@ -36,12 +50,15 @@ export class KeyPulseEngine extends EventEmitter {
       this.capabilities.lastError = (error as Error).message;
     }
     this.timer = setInterval(() => void this.expireStaleSessions(), 1000);
+    this.heartbeatTimer = setInterval(() => void this.heartbeatTick(), HEARTBEAT_INTERVAL_MS);
     this.emitStatus();
   }
 
   async stop(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
     await this.transport.close();
     this.capabilities.connected = false;
     this.emitStatus();
@@ -77,11 +94,29 @@ export class KeyPulseEngine extends EventEmitter {
   async previewKey(ledIndex: number): Promise<void> {
     if (!Number.isInteger(ledIndex) || ledIndex < 0 || (this.capabilities.ledCount > 0 && ledIndex >= this.capabilities.ledCount)) throw new Error('invalid key LED');
     const slot = Math.max(0, (this.capabilities.maxSlots || 1) - 1);
+    const gen = ++this.previewGen;
     await this.transport.write({
       command: Command.SetSlot, seq: this.nextSeq(), slot, ledIndex, effect: Effect.Blink,
       color: { r: 255, g: 255, b: 255 }, brightness: 100, periodMs: 240,
-      state: AgentState.WaitingUser, ttlMs: 2200,
+      state: AgentState.WaitingUser, ttlMs: PREVIEW_TTL_MS,
     });
+    // Restore whatever the previewed slot held before the locator blink, so a
+    // bound conversation is never permanently replaced by the preview.
+    setTimeout(() => { if (gen === this.previewGen) void this.restoreSlot(slot); }, PREVIEW_TTL_MS + 400);
+  }
+
+  private async restoreSlot(slot: number): Promise<void> {
+    const mapping = this.config.mappings.find((m) => m.enabled && m.slot === slot);
+    if (!mapping) {
+      await this.transport.write({ command: Command.ClearSlot, seq: this.nextSeq(), slot }).catch(() => {});
+      return;
+    }
+    const events = [...this.events.values()].filter((e) => matches(mapping.provider, e.providerId) && matches(mapping.session, e.sessionId));
+    const latest = events.sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0))[0];
+    const stateName = latest?.state ?? 'idle';
+    const state = STATE_IDS[stateName];
+    const style = this.config.styles[stateName] ?? this.config.styles.idle;
+    await this.sendSlot({ mapping, stateName, state, style }).catch(() => {});
   }
 
   private async sendSlot(item: ResolvedSlot): Promise<void> {
@@ -90,16 +125,25 @@ export class KeyPulseEngine extends EventEmitter {
     await this.transport.write({
       command: Command.SetSlot, seq: this.nextSeq(), slot: item.mapping.slot, ledIndex: item.mapping.ledIndex,
       effect: item.style.effect, color: item.style.color, brightness: item.style.brightness,
-      periodMs: item.style.periodMs, state: item.state, ttlMs: this.config.sessionTimeoutMs,
+      periodMs: item.style.periodMs, state: item.state, ttlMs: this.timeoutFor(item.stateName),
     });
+  }
+
+  private timeoutFor(stateName: StateName): number {
+    return ACTIVE_STATES.has(stateName) ? (this.config.activeTimeoutMs ?? 600_000) : this.config.sessionTimeoutMs;
   }
 
   private receive(packet: Packet): void {
     if (packet.command === Command.HelloReply) {
+      this.lastPong = Date.now();
+      this.heartbeatLost = false;
       this.capabilities = { ...this.capabilities, connected: true, ledCount: packet.ledCount, maxSlots: packet.maxSlots, features: packet.features, transport: this.transport.label, lastError: undefined, keys: [] };
       this.emitStatus();
       if ((packet.features & Feature.LedInfo) !== 0 && packet.ledCount > 0) void this.requestLedInfo(0);
       else this.capabilities.keys = fallbackKeys(packet.ledCount);
+    } else if (packet.command === Command.Pong) {
+      this.lastPong = Date.now();
+      if (this.heartbeatLost) { this.heartbeatLost = false; this.capabilities.lastError = undefined; this.emitStatus(); }
     } else if (packet.command === Command.LedInfoReply) {
       const key: KeyDescriptor = { ...packet, label: keyLabel(packet.keycode, packet.row, packet.col, packet.ledIndex) };
       const existing = this.capabilities.keys.findIndex((item) => item.ledIndex === key.ledIndex);
@@ -132,12 +176,27 @@ export class KeyPulseEngine extends EventEmitter {
   private async expireStaleSessions(): Promise<void> {
     const now = Date.now();
     for (const event of this.events.values()) {
-      if (now - (event.timestamp ?? now) <= this.config.sessionTimeoutMs) continue;
+      if (now - (event.timestamp ?? now) <= this.timeoutFor(event.state)) continue;
       for (const mapping of this.config.mappings.filter((m) => m.enabled && matches(m.provider, event.providerId) && matches(m.session, event.sessionId))) {
         if (this.staleSlots.has(mapping.slot)) continue;
         this.staleSlots.add(mapping.slot);
         await this.sendSlot({ mapping, stateName: 'offline', state: AgentState.Offline, style: this.config.styles.offline });
       }
+    }
+  }
+
+  private async heartbeatTick(): Promise<void> {
+    if (!this.capabilities.connected) return;
+    try {
+      await this.transport.write({ command: Command.Ping, seq: this.nextSeq(), uptimeMs: Date.now() >>> 0 });
+    } catch { /* device vanished; transport errors surface separately */ }
+    const lost = this.lastPong !== 0 && Date.now() - this.lastPong > HEARTBEAT_LOST_MS;
+    if (lost && !this.heartbeatLost) {
+      this.heartbeatLost = true;
+      this.capabilities.lastError = 'heartbeat lost: keyboard did not answer PING';
+      this.emitStatus();
+    } else if (!lost) {
+      this.heartbeatLost = false;
     }
   }
 

@@ -33,7 +33,9 @@ static inline uint8_t kp_crc8(const uint8_t *data, uint8_t len) {
 }
 
 static inline bool kp_packet_valid(const uint8_t *p, uint8_t len) {
-    return len==KP_REPORT_SIZE && p[0]==0x4bu && p[1]==0x50u && p[2]==KP_VERSION && kp_crc8(p,31)==p[31];
+    /* Accept padded reports (len >= 32); the KeyPulse frame and its CRC-8
+       always occupy the first 32 bytes. */
+    return len>=KP_REPORT_SIZE && p[0]==0x4bu && p[1]==0x50u && p[2]==KP_VERSION && kp_crc8(p,31)==p[31];
 }
 
 static inline void kp_packet_begin(uint8_t *p, uint8_t command, uint16_t seq) {

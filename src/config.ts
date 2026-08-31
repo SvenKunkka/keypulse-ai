@@ -9,6 +9,7 @@ export function defaultConfig(): AppConfig {
   return {
     port: 47125,
     sessionTimeoutMs: 120_000,
+    activeTimeoutMs: 600_000,
     transport: { kind: 'auto', scanIntervalMs: 2000 },
     mappings: [],
     styles: {
@@ -80,6 +81,9 @@ export class ConfigStore {
 export function validateConfig(config: AppConfig): void {
   if (!config || typeof config !== 'object') throw new Error('config must be an object');
   if (!Number.isInteger(config.port) || config.port < 1024 || config.port > 65535) throw new Error('port must be 1024..65535');
+  if (!Number.isInteger(config.sessionTimeoutMs) || config.sessionTimeoutMs < 1_000 || config.sessionTimeoutMs > 3_600_000) throw new Error('sessionTimeoutMs must be 1000..3600000');
+  if (config.activeTimeoutMs === undefined) config.activeTimeoutMs = 600_000; // legacy configs
+  else if (!Number.isInteger(config.activeTimeoutMs) || config.activeTimeoutMs < 1_000 || config.activeTimeoutMs > 3_600_000) throw new Error('activeTimeoutMs must be 1000..3600000');
   if (!Array.isArray(config.mappings) || config.mappings.length > 32) throw new Error('mappings must contain at most 32 entries');
   if (!config.transport || !['auto','simulator'].includes(config.transport.kind)) throw new Error('transport kind must be auto or simulator');
   if (config.transport.kind === 'auto' && config.transport.scanIntervalMs !== undefined && (!Number.isInteger(config.transport.scanIntervalMs) || config.transport.scanIntervalMs < 500 || config.transport.scanIntervalMs > 60_000)) throw new Error('scanIntervalMs must be 500..60000');

@@ -41,6 +41,10 @@ export type TransportConfig =
 export interface AppConfig {
   port: number;
   sessionTimeoutMs: number;
+  /** Timeout for states that legitimately run long (thinking / tool-running /
+   *  waiting-approval / waiting-user). Keeps long tool calls lit instead of
+   *  falsely flipping them to offline after sessionTimeoutMs. */
+  activeTimeoutMs: number;
   mappings: ConversationMapping[];
   styles: Record<StateName, StateStyle>;
   transport: TransportConfig;

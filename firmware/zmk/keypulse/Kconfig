@@ -1,9 +1,13 @@
 menuconfig KEYPULSE_AI
     bool "KeyPulse AI conversation RGB indicators"
-    default y
+    default n
     help
       Receives 32-byte KeyPulse packets over a dedicated CDC ACM UART and
       renders autonomous per-key animations on a Zephyr LED strip.
+
+      Requires board aliases "keypulse-uart" (a CDC ACM UART) and
+      "keypulse-led-strip" (an LED strip device); without them the module
+      compiles but init() reports -ENODEV.
 
 if KEYPULSE_AI
 config KEYPULSE_MAX_SLOTS
@@ -18,4 +22,12 @@ config KEYPULSE_RENDER_INTERVAL_MS
     int "Animation frame interval"
     default 30
     range 10 100
+config KEYPULSE_HOST_TIMEOUT_MS
+    int "Host inactivity timeout (milliseconds)"
+    default 150000
+    range 1000 3600000
+    help
+      When no valid KeyPulse packet arrives for this long, every slot is
+      cleared. The host's PING heartbeat keeps indicators alive on a healthy
+      link, so this only fires when the host disappears.
 endif

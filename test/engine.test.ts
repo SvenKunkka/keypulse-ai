@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { defaultConfig } from '../src/config.js';
 import { KeyPulseEngine, resolveMappings } from '../src/engine.js';
-import { Command, Effect } from '../src/protocol.js';
+import { AgentState, Command, Effect } from '../src/protocol.js';
 import { SimulatorTransport } from '../src/transports.js';
 
 describe('conversation mapping engine', () => {
@@ -51,6 +51,45 @@ describe('conversation mapping engine', () => {
   test('keyboard layout is read from firmware and exposes named physical keys', async () => {
     const engine=new KeyPulseEngine(defaultConfig(),new SimulatorTransport(87,12));await engine.start();
     const status=engine.getStatus();assert.equal(status.keys.length,87);assert.equal(status.keys[0].label,'Esc');assert.equal(status.keys[1].label,'F1');
+    await engine.stop();
+  });
+  test('previewKey restores the bound slot afterwards', async () => {
+    const config=defaultConfig();
+    config.mappings=[{id:'x',label:'x',provider:'codex',session:'s1',slot:11,ledIndex:7,enabled:true}];
+    const transport=new SimulatorTransport(87,12);
+    const engine=new KeyPulseEngine(config,transport);
+    await engine.start();
+    await engine.ingest({eventId:'e1',providerId:'codex',sessionId:'s1',state:'tool-running'});
+    await engine.previewKey(7);
+    const sets=()=>transport.packets.filter(p=>p.command===Command.SetSlot);
+    const preview=sets().at(-1);
+    assert.equal(preview.effect,Effect.Blink);
+    await new Promise((resolve)=>setTimeout(resolve,2800));
+    assert.equal(sets().at(-1).effect,Effect.Breathe); // restored tool-running style
+    await engine.stop();
+  });
+  test('previewKey clears an unbound preview slot afterwards', async () => {
+    const transport=new SimulatorTransport(87,12);
+    const engine=new KeyPulseEngine(defaultConfig(),transport);
+    await engine.start();
+    await engine.previewKey(3); // no mapping uses slot 11
+    await new Promise((resolve)=>setTimeout(resolve,2800));
+    assert.ok(transport.packets.some(p=>p.command===Command.ClearSlot&&p.slot===11));
+    await engine.stop();
+  });
+  test('active states are not expired by the short session timeout', async () => {
+    const config=defaultConfig();
+    config.mappings=[{id:'x',label:'x',provider:'*',session:'*',slot:0,ledIndex:0,enabled:true}];
+    const transport=new SimulatorTransport();
+    const engine=new KeyPulseEngine(config,transport);
+    await engine.start();
+    await engine.ingest({eventId:'e1',providerId:'codex',sessionId:'s1',state:'tool-running',timestamp:Date.now()-180_000});
+    await new Promise((resolve)=>setTimeout(resolve,1300)); // let expireStaleSessions tick
+    assert.equal(transport.packets.filter(p=>p.command===Command.SetSlot&&p.state===AgentState.Offline).length,0);
+    // a done state older than sessionTimeoutMs IS expired
+    await engine.ingest({eventId:'e2',providerId:'codex',sessionId:'s1',state:'done',timestamp:Date.now()-180_000});
+    await new Promise((resolve)=>setTimeout(resolve,1300));
+    assert.ok(transport.packets.some(p=>p.command===Command.SetSlot&&p.state===AgentState.Offline));
     await engine.stop();
   });
 });

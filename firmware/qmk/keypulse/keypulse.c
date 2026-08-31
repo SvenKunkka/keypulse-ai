@@ -20,7 +20,6 @@ typedef struct {
 } kp_slot_t;
 
 static kp_slot_t slots[KEYPULSE_MAX_SLOTS];
-static uint16_t device_seq;
 static uint32_t last_host_packet;
 
 static uint8_t scale(uint8_t value,uint8_t brightness,uint8_t phase) {
@@ -35,6 +34,11 @@ static uint8_t phase_for(const kp_slot_t *slot,uint32_t now) {
     if(slot->effect==KP_EFFECT_BLINK) return pos<(period/2)?255:0;
     uint16_t half=period/2;
     return pos<half?(uint8_t)((uint32_t)pos*255u/half):(uint8_t)((uint32_t)(period-pos)*255u/half);
+}
+
+static void reply_pong(uint16_t seq) {
+    uint8_t out[KP_REPORT_SIZE]; kp_packet_begin(out,KP_CMD_PONG,seq);
+    kp_put_u32(&out[6],timer_read32()); kp_packet_finish(out); raw_hid_send(out,32);
 }
 
 static void reply_hello(uint16_t seq) {
@@ -55,28 +59,34 @@ found:
 }
 
 void keypulse_receive(uint8_t *data,uint8_t length) {
-    if(!kp_packet_valid(data,length)) return;
+    /* Tolerate padded Raw HID reports (length > 32): the KeyPulse frame and
+       its CRC always occupy the first 32 bytes of the report. */
+    if(length<KP_REPORT_SIZE || !kp_packet_valid(data,KP_REPORT_SIZE)) return;
     last_host_packet=timer_read32();
     uint8_t command=data[3],slot_id=data[6];
     if(command==KP_CMD_HELLO) { reply_hello(kp_u16(&data[4])); return; }
     if(command==KP_CMD_GET_LED_INFO) { reply_led_info(kp_u16(&data[4]),kp_u16(&data[6])); return; }
+    if(command==KP_CMD_PING) { reply_pong(kp_u16(&data[4])); return; }
     if(command==KP_CMD_CLEAR_ALL) { memset(slots,0,sizeof(slots)); return; }
     if(slot_id>=KEYPULSE_MAX_SLOTS) return;
     if(command==KP_CMD_CLEAR_SLOT) { memset(&slots[slot_id],0,sizeof(slots[slot_id])); return; }
     if(command==KP_CMD_SET_SLOT) {
+        uint16_t led=kp_u16(&data[7]);
+        if(led>=RGB_MATRIX_LED_COUNT) return;   /* negotiated range, enforced here too */
+        if(data[9]>KP_EFFECT_BREATHE) return;   /* unknown effects are rejected */
         kp_slot_t *s=&slots[slot_id];
-        s->active=true; s->led=kp_u16(&data[7]); s->effect=data[9]; s->r=data[10]; s->g=data[11]; s->b=data[12];
+        s->active=true; s->led=led; s->effect=data[9]; s->r=data[10]; s->g=data[11]; s->b=data[12];
         s->brightness=data[13]>100?100:data[13]; s->period_ms=kp_u16(&data[14]); s->state=data[16]; s->ttl_ms=kp_u32(&data[17]); s->received_at=timer_read32();
     }
 }
 
-void keypulse_init(void) { memset(slots,0,sizeof(slots)); device_seq=0; last_host_packet=timer_read32(); }
+void keypulse_init(void) { memset(slots,0,sizeof(slots)); last_host_packet=timer_read32(); }
 
 void keypulse_task(void) {
     uint32_t now=timer_read32();
+    /* Host liveness watchdog: cleared only by a missing host heartbeat. */
     if(timer_elapsed32(last_host_packet)>KEYPULSE_HOST_TIMEOUT_MS) memset(slots,0,sizeof(slots));
     for(uint8_t i=0;i<KEYPULSE_MAX_SLOTS;i++) if(slots[i].active && slots[i].ttl_ms && now-slots[i].received_at>slots[i].ttl_ms) slots[i].active=false;
-    (void)device_seq;
 }
 
 void keypulse_render(uint8_t led_min,uint8_t led_max) {

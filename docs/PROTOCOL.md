@@ -25,6 +25,12 @@ Feature bit `0x0002` advertises physical key discovery. The host requests each
 LED with `GET_LED_INFO (0x30)` and firmware replies with
 `LED_INFO_REPLY (0x31)`:
 
+Host liveness uses `PING (0x20)` / `PONG (0x21)`; the host sends a PING every
+30 s and the firmware echoes a PONG carrying its uptime (bytes 6-9, LE). The
+PING stream is what keeps the firmware's inactivity watchdog (QMK
+`KEYPULSE_HOST_TIMEOUT_MS`, ZMK `CONFIG_KEYPULSE_HOST_TIMEOUT_MS`, default
+150 s) from clearing slots on an otherwise healthy but quiet link.
+
 | Offset | Value |
 |---:|---|
 | 6–7 | RGB LED index, LE |

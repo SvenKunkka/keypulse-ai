@@ -20,10 +20,18 @@ Enable:
 CONFIG_KEYPULSE_AI=y
 CONFIG_KEYPULSE_MAX_SLOTS=12
 CONFIG_KEYPULSE_LED_COUNT=60
+CONFIG_KEYPULSE_HOST_TIMEOUT_MS=150000
 CONFIG_USB_DEVICE_STACK=y
 CONFIG_SERIAL=y
 CONFIG_UART_LINE_CTRL=y
 ```
+
+The module defaults to `n`; turn it on with `CONFIG_KEYPULSE_AI=y`. Without the
+two aliases above the module still compiles but init() reports `-ENODEV`.
+
+`CONFIG_KEYPULSE_HOST_TIMEOUT_MS` mirrors the QMK watchdog: when no valid
+KeyPulse packet arrives for that long, all slots are cleared. The host's PING
+heartbeat keeps a healthy link alive.
 
 Do not run another animation engine against the same LED strip. The exact CDC
 node and LED strip label depend on the target board/shield and must be verified
