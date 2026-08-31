@@ -1,0 +1,21 @@
+menuconfig KEYPULSE_AI
+    bool "KeyPulse AI conversation RGB indicators"
+    default y
+    help
+      Receives 32-byte KeyPulse packets over a dedicated CDC ACM UART and
+      renders autonomous per-key animations on a Zephyr LED strip.
+
+if KEYPULSE_AI
+config KEYPULSE_MAX_SLOTS
+    int "Maximum conversation slots"
+    default 12
+    range 1 32
+config KEYPULSE_LED_COUNT
+    int "LED strip count"
+    default 60
+    range 1 256
+config KEYPULSE_RENDER_INTERVAL_MS
+    int "Animation frame interval"
+    default 30
+    range 10 100
+endif

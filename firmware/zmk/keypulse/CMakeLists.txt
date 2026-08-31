@@ -1,0 +1,5 @@
+if(CONFIG_KEYPULSE_AI)
+  zephyr_library()
+  zephyr_library_sources(src/keypulse.c)
+  zephyr_include_directories(include)
+endif()

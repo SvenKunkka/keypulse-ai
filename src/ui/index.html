@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KeyPulse AI</title><link rel="stylesheet" href="/styles.css"></head>
+<body>
+  <header><div><h1>KeyPulse AI</h1><p>AI 对话状态 → 键盘逐键 RGB</p></div><span id="device" class="badge">正在扫描键盘</span></header>
+  <main>
+    <section class="hero"><div><span class="eyebrow">AUTO DISCOVERY · VISUAL BINDING</span><h2>选择对话，再点一下要亮的按键。</h2><p>兼容键盘会自动被发现和连接。添加绑定时，从已识别的 AI 对话中选择，也可以粘贴对话链接；按键在真实键盘布局上直接选择。</p></div><button id="test">测试当前绑定</button></section>
+
+    <section class="panel device-panel">
+      <div class="section-head"><div><h3>键盘</h3><p>无需填写 VID、PID 或串口。只连接通过 KeyPulse 协议握手验证的 QMK/ZMK 键盘。</p></div><span id="scan-state" class="scan-dot">扫描中</span></div>
+      <div id="device-detail" class="device-detail"><b>正在扫描兼容键盘…</b><span>插入刷有 KeyPulse 固件的键盘后会自动连接。</span></div>
+    </section>
+
+    <section class="panel">
+      <div class="section-head"><div><h3>对话与按键</h3><p>这里显示“哪个 AI 对话”绑定到“哪一颗实体按键”。</p></div><button id="add" class="primary">＋ 添加对话绑定</button></div>
+      <div id="mappings"></div>
+    </section>
+
+    <section class="panel"><div class="section-head"><div><h3>状态灯效</h3><p>不同颜色和动画表示对话状态；动画由键盘固件持续运行。</p></div></div><div id="styles"></div></section>
+
+    <section class="panel split"><div><h3>接入信息</h3><p>状态事件地址</p><code id="endpoint"></code><p>本机 Token</p><code id="token"></code></div><div><h3>最近识别到的对话状态</h3><div id="events" class="events">暂无</div></div></section>
+    <div class="actions"><button id="save" class="primary">保存配置</button><button id="clear">清空所有指示灯</button><span id="message"></span></div>
+  </main>
+
+  <dialog id="binding-dialog">
+    <form method="dialog" class="dialog-card">
+      <div class="dialog-head"><div><span class="eyebrow">NEW BINDING</span><h2>添加对话绑定</h2></div><button value="cancel" class="icon-button" aria-label="关闭">×</button></div>
+      <div class="wizard-grid">
+        <section class="wizard-step"><span class="step-number">1</span><div><h3>选择 AI 软件和对话</h3><p>可以从已经检测到的对话里选，也可以粘贴对话链接自动识别。</p></div></section>
+        <div class="field-grid">
+          <label>AI 软件<select id="software-select"></select></label>
+          <label>已检测到的对话<select id="conversation-select"><option value="">请选择对话</option></select></label>
+        </div>
+        <div class="url-row"><input id="conversation-url" type="url" placeholder="粘贴 ChatGPT、Codex、Claude、Gemini 等对话链接"><button id="resolve-url" type="button">识别链接</button></div>
+        <div id="conversation-choice" class="choice-card empty">尚未选择对话</div>
+
+        <section class="wizard-step"><span class="step-number">2</span><div><h3>选择指示灯所在的按键</h3><p>点击下面的按键时，真实键盘上对应的灯会闪烁两秒，方便确认。</p></div></section>
+        <div id="keyboard-message" class="keyboard-message"></div>
+        <div id="keyboard" class="keyboard"></div>
+        <div id="key-choice" class="choice-card empty">尚未选择按键</div>
+      </div>
+      <div class="dialog-actions"><span id="dialog-message"></span><button value="cancel">取消</button><button id="confirm-binding" type="button" class="primary" disabled>添加绑定</button></div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body></html>

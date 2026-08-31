@@ -1,0 +1,33 @@
+{
+  "name": "keypulse-ai",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "bin": { "keypulse-ai": "dist/cli.js", "keypulse-event": "dist/event-cli.js" },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "dev": "tsx src/cli.ts --simulate",
+    "start": "node dist/cli.js",
+    "event": "node dist/event-cli.js",
+    "test": "tsx --test test/*.test.ts",
+    "test:firmware": "node scripts/test-firmware.mjs",
+    "check": "npm run build && npm test && npm run test:firmware"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  },
+  "optionalDependencies": {
+    "node-hid": "^3.2.0",
+    "serialport": "^13.0.0"
+  },
+  "allowScripts": {
+    "node-hid@3.4.0": true,
+    "@serialport/bindings-cpp@13.0.0": true,
+    "esbuild@0.28.2": true
+  }
+}

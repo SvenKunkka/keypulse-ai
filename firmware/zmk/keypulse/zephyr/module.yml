@@ -1,0 +1,4 @@
+name: keypulse-ai
+build:
+  cmake: .
+  kconfig: Kconfig
