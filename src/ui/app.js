@@ -29,19 +29,23 @@ async function poll(){
 function renderAll(){
   $('#endpoint').textContent=`http://127.0.0.1:${config.port}/v1/events`;
   $('#token').textContent=token;
+  $('#writes').checked=Boolean(config.writesEnabled);
   renderDevice();renderMappings();renderStyles();renderEvents();
 }
 
 function renderDevice(){
   const connected=device?.connected;
   const identity=device?.device;
-  $('#device').textContent=connected?`已连接 · ${identity?.name||device.transport}`:'正在自动扫描键盘';
+  const writesOn=Boolean(config.writesEnabled);
+  $('#device').textContent=connected?`已连接 · ${identity?.name||device.transport}`:(writesOn?'正在自动扫描键盘':'写入已禁用（只读模式）');
   $('#device').classList.toggle('offline',!connected);
-  $('#scan-state').textContent=connected?'协议验证通过':'扫描中';
+  $('#scan-state').textContent=connected?'协议验证通过':(writesOn?'扫描中':'已停用');
   $('#scan-state').classList.toggle('connected',connected);
+  $('#gate-note').textContent=writesOn?'写入已开启：正在探测并控制键盘灯。':'默认关闭：开启前不会向任何键盘写入数据（ZMK 串口探测也默认关闭）。';
+  $('#test').disabled=!(writesOn&&connected);
   $('#device-detail').innerHTML=connected
     ?`<b>${esc(identity?.name||'KeyPulse Keyboard')}</b><span>${identity?.kind==='hid'?'QMK Raw HID':identity?.kind==='serial'?'ZMK CDC':'模拟器'} · ${device.ledCount} 颗灯 · 已读取 ${device.keys?.length||0} 个键位</span>`
-    :`<b>正在扫描兼容键盘…</b><span>${esc(device?.lastError||'插入刷有 KeyPulse 固件的键盘后会自动连接，无需输入 VID/PID。')}</span>`;
+    :`<b>${writesOn?'正在扫描兼容键盘…':'写入已禁用'}</b><span>${esc(device?.lastError||(writesOn?'插入刷有 KeyPulse 固件的键盘后会自动连接，无需输入 VID/PID。':'开启“启用写入”后才会探测并连接键盘。'))}</span>`;
 }
 
 function renderMappings(){
@@ -153,6 +157,19 @@ $('#conversation-select').onchange=()=>{selectedConversation=conversations.find(
 $('#resolve-url').onclick=resolveUrl;
 $('#conversation-url').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();void resolveUrl()}};
 $('#confirm-binding').onclick=addBinding;
+$('#writes').onchange=async()=>{
+  const enabling=$('#writes').checked;
+  if(enabling&&!window.confirm('开启写入后，本程序将向通过握手验证的键盘发送命令并点亮灯。确定开启？')){$('#writes').checked=false;return;}
+  config.writesEnabled=enabling;
+  try{await persistConfig();renderDevice();showMessage(enabling?'写入已开启，正在探测键盘…':'写入已禁用（只读模式）')}
+  catch(error){$('#writes').checked=!enabling;showMessage(error.message)}
+};
+$('#rotate-token').onclick=async()=>{
+  try{
+    const result=await api('/api/token/rotate',{method:'POST',headers:{Authorization:`Bearer ${token}`}});
+    token=result.token;$('#token').textContent=token;showMessage('Token 已轮换，旧 Token 立即失效');
+  }catch(error){showMessage(error.message)}
+};
 $('#save').onclick=async()=>{try{await persistConfig();showMessage('配置已保存')}catch(error){showMessage(error.message)}};
 $('#clear').onclick=async()=>{await api('/api/clear',{method:'POST'});showMessage('所有指示灯已清空')};
 $('#test').onclick=async()=>{

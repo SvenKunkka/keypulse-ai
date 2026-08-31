@@ -50,6 +50,9 @@ static void handle(const uint8_t *p){
         uint16_t led=kp_u16(&p[7]);
         if(led>=CONFIG_KEYPULSE_LED_COUNT)return; /* negotiated range, enforced here too */
         if(p[9]>KP_EFFECT_BREATHE)return;         /* unknown effects are rejected */
+        /* One physical LED belongs to exactly one slot: drop any other slot
+           that already claims this LED so the rendered colour is defined. */
+        for(uint8_t i=0;i<CONFIG_KEYPULSE_MAX_SLOTS;i++) if(i!=id&&slots[i].active&&slots[i].led==led) memset(&slots[i],0,sizeof(slots[i]));
         slot_t*s=&slots[id];s->active=true;s->led=led;s->effect=p[9];s->r=p[10];s->g=p[11];s->b=p[12];s->brightness=p[13]>100?100:p[13];s->period=kp_u16(&p[14]);s->state=p[16];s->ttl=kp_u32(&p[17]);s->received=k_uptime_get();}}
 
 static void poll_work_fn(struct k_work *work); K_WORK_DELAYABLE_DEFINE(poll_work,poll_work_fn);

@@ -33,8 +33,23 @@ layer keycode for every RGB LED. The control panel uses that information to
 draw a clickable physical layout and sends a temporary locator blink after a
 key is selected.
 
+Optional compile-time options:
+
+```make
+CFLAGS += -DKEYPULSE_EXCLUSIVE_RENDER=1   # KeyPulse owns every LED: unbound keys are off
+CFLAGS += -DKEYPULSE_HOST_TIMEOUT_MS=150000
+```
+
+- `KEYPULSE_EXCLUSIVE_RENDER=1` clears every LED in the rendered range before
+  applying slots, so the keyboard's own RGB animation (rainbow etc.) cannot
+  produce a mixed picture on unbound keys. Default `0` leaves unbound LEDs
+  following the board's RGB mode.
+- A `SET_SLOT` for an LED that another slot already claims drops the older
+  slot first; one physical LED always renders exactly one conversation.
+
 Keep the QMK default `RAW_HID_BUFFER_SIZE = 32`: the desktop host writes
 32-byte payloads, and the firmware validates the first 32 bytes of every
-report (larger reports are tolerated but not produced by the current host
-writer). The firmware also answers `PING` with `PONG` so the host heartbeat
-keeps the 150 s inactivity watchdog from clearing live indicators.
+report. Keyboards compiled with `RAW_HID_BUFFER_SIZE > 32` also work — the
+host strips the leading report-id byte and decodes the first 32 payload bytes
+of any report length. The firmware also answers `PING` with `PONG` so the host
+heartbeat keeps the 150 s inactivity watchdog from clearing live indicators.

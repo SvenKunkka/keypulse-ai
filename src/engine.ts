@@ -23,12 +23,15 @@ const HEARTBEAT_INTERVAL_MS = 30_000;
 /** A PING that goes unanswered for this long marks the link suspect. */
 const HEARTBEAT_LOST_MS = 90_000;
 const PREVIEW_TTL_MS = 2200;
+/** Upper bound on remembered event ids (FIFO eviction). */
+const MAX_SEEN_EVENT_IDS = 10_000;
 
 export class KeyPulseEngine extends EventEmitter {
   private seq = 0;
   private events = new Map<string, AgentEvent>();
   private staleSlots = new Set<number>();
-  private seenEventIds = new Set<string>();
+  /** Insertion-ordered map used as an LRU-ish set (oldest evicted first). */
+  private seenEventIds = new Map<string, boolean>();
   private timer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private lastPong = 0;
@@ -41,10 +44,27 @@ export class KeyPulseEngine extends EventEmitter {
     this.capabilities = { connected: false, ledCount: 0, maxSlots: 0, features: 0, transport: transport.label, keys: [] };
   }
 
+  /** True when the transport may receive writes. The simulator is a virtual
+   *  device whose writes are harmless, so the write gate never applies to it. */
+  private writesAllowed(): boolean {
+    if (this.transport.label === 'simulator') return true;
+    return this.config.writesEnabled;
+  }
+
+  private assertWrites(action: string): void {
+    if (!this.writesAllowed()) throw new Error(`${action}：写入已禁用。请先在控制面板开启“启用写入”。`);
+  }
+
   async start(): Promise<void> {
     try {
+      this.transport.setWritesEnabled?.(this.writesAllowed());
       await this.transport.open((packet) => this.receive(packet), (state) => this.transportState(state));
-      await this.transport.write({ command: Command.Hello, seq: this.nextSeq() });
+      if (this.writesAllowed()) {
+        await this.transport.write({ command: Command.Hello, seq: this.nextSeq() });
+      } else {
+        this.capabilities.lastError = '写入已禁用（只读模式）：开启写入后才会探测并连接键盘';
+        this.emitStatus();
+      }
     } catch (error) {
       this.capabilities.connected = false;
       this.capabilities.lastError = (error as Error).message;
@@ -66,25 +86,50 @@ export class KeyPulseEngine extends EventEmitter {
 
   getStatus(): DeviceCapabilities { return { ...this.capabilities }; }
   getEvents(): AgentEvent[] { return [...this.events.values()].sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0)); }
-  updateConfig(config: AppConfig): void { this.config = config; }
+
+  updateConfig(config: AppConfig): void {
+    const wasEnabled = this.config.writesEnabled;
+    this.config = config;
+    this.transport.setWritesEnabled?.(this.writesAllowed());
+    // Write gate flipped off -> on: drop any stale connection state and
+    // re-run the handshake probe now that the host may write again.
+    if (!wasEnabled && this.writesAllowed() && this.transport.label !== 'simulator') {
+      this.capabilities.connected = false;
+      this.capabilities.ledCount = 0;
+      this.capabilities.maxSlots = 0;
+      this.capabilities.features = 0;
+      this.capabilities.keys = [];
+      this.capabilities.lastError = undefined;
+      void this.transport.write({ command: Command.Hello, seq: this.nextSeq() })
+        .then(() => this.transport.rescan?.())
+        .catch(() => {});
+      this.emitStatus();
+    }
+  }
+
 
   async ingest(event: AgentEvent): Promise<ResolvedSlot[]> {
     validateEvent(event);
     if (this.seenEventIds.has(event.eventId)) return [];
-    this.seenEventIds.add(event.eventId);
-    if (this.seenEventIds.size > 10_000) this.seenEventIds.clear();
+    // Insertion-ordered map as a capped FIFO: evict the oldest seen id so a
+    // replayed eventId cannot be resubmitted after a full-map reset.
+    this.seenEventIds.set(event.eventId, true);
+    if (this.seenEventIds.size > MAX_SEEN_EVENT_IDS) this.seenEventIds.delete(this.seenEventIds.keys().next().value!);
     event.timestamp ??= Date.now();
     this.events.set(keyOf(event), { ...event });
     const resolved = resolveMappings(this.config, event);
-    for (const item of resolved) {
-      this.staleSlots.delete(item.mapping.slot);
-      await this.sendSlot(item);
+    if (this.writesAllowed()) {
+      for (const item of resolved) {
+        this.staleSlots.delete(item.mapping.slot);
+        await this.sendSlot(item);
+      }
     }
     this.emit('event', event);
     return resolved;
   }
 
   async clearAll(): Promise<void> {
+    this.assertWrites('清空指示灯');
     await this.transport.write({ command: Command.ClearAll, seq: this.nextSeq() });
     this.events.clear();
     this.seenEventIds.clear();
@@ -92,6 +137,7 @@ export class KeyPulseEngine extends EventEmitter {
   }
 
   async previewKey(ledIndex: number): Promise<void> {
+    this.assertWrites('按键预览闪烁');
     if (!Number.isInteger(ledIndex) || ledIndex < 0 || (this.capabilities.ledCount > 0 && ledIndex >= this.capabilities.ledCount)) throw new Error('invalid key LED');
     const slot = Math.max(0, (this.capabilities.maxSlots || 1) - 1);
     const gen = ++this.previewGen;
@@ -106,6 +152,7 @@ export class KeyPulseEngine extends EventEmitter {
   }
 
   private async restoreSlot(slot: number): Promise<void> {
+    if (!this.writesAllowed()) return;
     const mapping = this.config.mappings.find((m) => m.enabled && m.slot === slot);
     if (!mapping) {
       await this.transport.write({ command: Command.ClearSlot, seq: this.nextSeq(), slot }).catch(() => {});
@@ -120,6 +167,7 @@ export class KeyPulseEngine extends EventEmitter {
   }
 
   private async sendSlot(item: ResolvedSlot): Promise<void> {
+    this.assertWrites('写入对话灯效');
     if (this.capabilities.maxSlots > 0 && item.mapping.slot >= this.capabilities.maxSlots) throw new Error(`slot ${item.mapping.slot} exceeds device limit ${this.capabilities.maxSlots}`);
     if (this.capabilities.ledCount > 0 && item.mapping.ledIndex >= this.capabilities.ledCount) throw new Error(`LED ${item.mapping.ledIndex} exceeds device limit ${this.capabilities.ledCount}`);
     await this.transport.write({
@@ -130,6 +178,8 @@ export class KeyPulseEngine extends EventEmitter {
   }
 
   private timeoutFor(stateName: StateName): number {
+    const override = this.config.stateTimeoutsMs?.[stateName];
+    if (override !== undefined) return override;
     return ACTIVE_STATES.has(stateName) ? (this.config.activeTimeoutMs ?? 600_000) : this.config.sessionTimeoutMs;
   }
 
@@ -180,7 +230,9 @@ export class KeyPulseEngine extends EventEmitter {
       for (const mapping of this.config.mappings.filter((m) => m.enabled && matches(m.provider, event.providerId) && matches(m.session, event.sessionId))) {
         if (this.staleSlots.has(mapping.slot)) continue;
         this.staleSlots.add(mapping.slot);
-        await this.sendSlot({ mapping, stateName: 'offline', state: AgentState.Offline, style: this.config.styles.offline });
+        if (this.writesAllowed()) {
+          await this.sendSlot({ mapping, stateName: 'offline', state: AgentState.Offline, style: this.config.styles.offline });
+        }
       }
     }
   }

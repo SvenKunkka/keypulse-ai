@@ -268,3 +268,12 @@ dialog::backdrop { background: #05070aa8; backdrop-filter: blur(8px); }
   .keyboard-key { font-size: 8px; min-width: 26px; }
   .device-detail { flex-direction: column; }
 }
+
+/* Write gate + token controls */
+.gate-row { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.gate-switch { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; color: var(--fg); }
+.gate-switch input { accent-color: var(--green); width: 16px; height: 16px; cursor: pointer; }
+.gate-note { color: var(--muted); font-size: 12px; }
+button.ghost { background: transparent; border: 1px solid var(--line); color: var(--muted); padding: 4px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; margin-top: 8px; }
+button.ghost:hover { color: var(--fg); border-color: #45516b; }
+#test:disabled { opacity: .45; cursor: not-allowed; }

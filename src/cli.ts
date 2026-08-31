@@ -7,7 +7,7 @@ import { createTransport } from './transports.js';
 const store = new ConfigStore(process.env.KEYPULSE_CONFIG_DIR);
 const config = store.get();
 if (process.argv.includes('--simulate')) config.transport = { kind: 'simulator', ledCount: 87, maxSlots: 12 };
-const transport = createTransport(config.transport);
+const transport = createTransport(config.transport, config.discovery);
 const engine = new KeyPulseEngine(config, transport);
 const server = new ControlServer(store, engine);
 

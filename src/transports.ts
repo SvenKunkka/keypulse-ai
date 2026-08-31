@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { Command, decodePacket, encodePacket, Feature, type Packet } from './protocol.js';
-import type { DeviceIdentity, TransportConfig } from './types.js';
+import type { DeviceIdentity, DiscoveryPolicy, TransportConfig } from './types.js';
 
 export interface TransportState {
   connected: boolean;
@@ -13,6 +13,11 @@ export interface Transport {
   open(onPacket: (packet: Packet) => void, onState?: (state: TransportState) => void): Promise<void>;
   write(packet: Packet): Promise<void>;
   close(): Promise<void>;
+  /** Safety gate for transports that write to physical hardware. When
+   *  disabled, the transport never opens/writes to probed devices. */
+  setWritesEnabled?(enabled: boolean): void;
+  /** Re-run discovery now (used after the write gate is enabled). */
+  rescan?(): void;
 }
 
 export class SimulatorTransport implements Transport {
@@ -58,8 +63,7 @@ class HidTransport implements Transport {
     this.onState = onState ?? null;
     this.device = new hid.HID(this.config.path);
     this.device.on('data', (data: Buffer) => {
-      const raw = data.length === 33 && data[0] === 0 ? data.subarray(1) : data;
-      try { onPacket(decodePacket(Uint8Array.from(raw))); } catch { /* unrelated vendor report */ }
+      try { onPacket(decodePacket(stripReportPrefix(Uint8Array.from(data)))); } catch { /* unrelated vendor report */ }
     });
     this.device.on('error', (error: Error) => this.onState?.({ connected: false, device: this.config.identity, error: error.message }));
     this.onState?.({ connected: true, device: this.config.identity });
@@ -72,6 +76,15 @@ class HidTransport implements Transport {
   async close(): Promise<void> {
     try { this.device?.close(); } finally { this.device = null; }
   }
+}
+
+/** Normalize an incoming HID report to the 32-byte KeyPulse frame.
+ *  node-hid delivers a leading report-id byte (0 for the vendor usage page);
+ *  keyboards compiled with RAW_HID_BUFFER_SIZE > 32 yield longer reports, and
+ *  the KeyPulse frame always occupies the first 32 payload bytes. */
+export function stripReportPrefix(raw: Uint8Array): Uint8Array {
+  if (raw.length >= 33 && raw[0] === 0) return raw.subarray(1, 33);
+  return raw.subarray(0, 32);
 }
 
 interface SerialConfig { path: string; baudRate: number; identity: DeviceIdentity }
@@ -123,17 +136,62 @@ export interface TransportCandidate {
 
 export type CandidateScanner = () => Promise<TransportCandidate[]>;
 
+/** Discovery safety policy applied by the scanner. Serial (ZMK CDC) devices
+ *  are only probed when the user explicitly opts in — probing writes a
+ *  KeyPulse HELLO frame, so unknown serial devices are never written to. */
+export interface ScanOptions {
+  qmkUsagePage?: number;
+  qmkUsage?: number;
+  allowSerialProbe?: boolean;
+  allowedVendorIds?: string[];
+  approvedDeviceIds?: string[];
+}
+
+/** Decide whether a serial port may be written to for probing. Pure, so it is
+ *  unit-testable without serialport installed. */
+export function serialCandidateAllowed(port: { path?: string; vendorId?: string; productId?: string }, options: ScanOptions = {}): boolean {
+  if (!port.path) return false;
+  // Zero writes to unknown serial devices unless explicitly enabled.
+  if (!options.allowSerialProbe) return false;
+  const usbLike = Boolean(port.vendorId || port.productId || /usbmodem|ttyacm|^com\d+$/i.test(port.path));
+  if (!usbLike) return false;
+  const allowlist = options.allowedVendorIds?.map((v) => v.toLowerCase()) ?? [];
+  if (allowlist.length > 0 && !allowlist.includes(String(port.vendorId ?? '').toLowerCase())) return false;
+  return true;
+}
+
 export class AutoDiscoveryTransport implements Transport {
   readonly label = 'auto-discovery';
   private active: Transport | null = null;
   private stopped = true;
   private scanning = false;
   private timer: NodeJS.Timeout | null = null;
+  private failures = 0;
+  private writesEnabled = true;
   private hello: Extract<Packet, { command: Command.Hello }> = { command: Command.Hello, seq: 0xa11d };
   private onPacket: (packet: Packet) => void = () => {};
   private onState: (state: TransportState) => void = () => {};
 
-  constructor(private readonly config: Extract<TransportConfig, { kind: 'auto' }>, private readonly scanner: CandidateScanner = scanTransportCandidates) {}
+  private readonly scanner: CandidateScanner;
+
+  constructor(
+    private readonly config: Extract<TransportConfig, { kind: 'auto' }>,
+    scanner?: CandidateScanner,
+    discovery: DiscoveryPolicy = { allowSerialProbe: false },
+  ) {
+    // When no custom scanner is supplied, the default scanner binds the
+    // discovery policy (usage page, serial probe gate, allowlists).
+    this.scanner = scanner ?? (() => scanTransportCandidates(discovery));
+  }
+
+  setWritesEnabled(enabled: boolean): void {
+    this.writesEnabled = enabled;
+  }
+
+  rescan(): void {
+    if (!this.writesEnabled || this.stopped || this.scanning || this.active) return;
+    void this.scanNow();
+  }
 
   async open(onPacket: (packet: Packet) => void, onState?: (state: TransportState) => void): Promise<void> {
     this.onPacket = onPacket;
@@ -161,11 +219,19 @@ export class AutoDiscoveryTransport implements Transport {
 
   private schedule(): void {
     if (this.stopped || this.timer) return;
-    this.timer = setTimeout(() => { this.timer = null; void this.scanNow(); }, Math.max(500, this.config.scanIntervalMs ?? 2000));
+    const base = Math.max(500, this.config.scanIntervalMs ?? 2000);
+    // Exponential backoff on repeated failures (cap 60 s), so a machine with
+    // an incompatible device plugged in is not hammered every base interval.
+    const delay = this.failures > 0 ? Math.min(60_000, base * (2 ** Math.min(this.failures, 5))) : base;
+    this.timer = setTimeout(() => { this.timer = null; void this.scanNow(); }, delay);
   }
 
   private async scanNow(): Promise<void> {
     if (this.stopped || this.scanning || this.active) return;
+    if (!this.writesEnabled) {
+      this.onState({ connected: false, error: '写入已禁用（只读模式）：开启写入后才会探测键盘' });
+      return;
+    }
     this.scanning = true;
     try {
       const candidates = await this.scanner();
@@ -190,6 +256,7 @@ export class AutoDiscoveryTransport implements Transport {
           clearTimeout(timeout);
           if (reply?.command === Command.HelloReply) {
             this.active = transport;
+            this.failures = 0;
             this.onState({ connected: true, device: candidate.identity });
             this.onPacket(reply);
             return;
@@ -197,6 +264,7 @@ export class AutoDiscoveryTransport implements Transport {
         } catch { /* candidate is not a KeyPulse endpoint */ }
         await transport.close().catch(() => {});
       }
+      this.failures++;
       this.onState({ connected: false, error: '未发现兼容的 KeyPulse 键盘，正在自动扫描' });
     } finally {
       this.scanning = false;
@@ -207,23 +275,31 @@ export class AutoDiscoveryTransport implements Transport {
   private async disconnected(transport: Transport, error?: string): Promise<void> {
     if (this.active !== transport) return;
     this.active = null;
+    this.failures = 0;
     await transport.close().catch(() => {});
     this.onState({ connected: false, error: error ?? '键盘已断开，正在自动重连' });
     this.schedule();
   }
 }
 
-export async function scanTransportCandidates(): Promise<TransportCandidate[]> {
+/** Enumerate transport candidates. HID candidates are matched by the
+ *  configured (default 0xFF60/0x61) usage page; serial candidates are only
+ *  returned when the discovery policy allows probing them, and are further
+ *  restricted by the optional VID allowlist and approved-device list. */
+export async function scanTransportCandidates(options: ScanOptions = {}): Promise<TransportCandidate[]> {
   const candidates: TransportCandidate[] = [];
+  const usagePage = options.qmkUsagePage ?? 0xff60;
+  const usage = options.qmkUsage ?? 0x61;
+  const approved = options.approvedDeviceIds?.length ? new Set(options.approvedDeviceIds) : null;
   const require = createRequire(import.meta.url);
   try {
     const hid = require('node-hid');
     for (const device of hid.devices()) {
-      const usagePage = Number(device.usagePage ?? 0);
-      const usage = Number(device.usage ?? 0);
-      if (!device.path || usagePage !== 0xff60 || usage !== 0x61) continue;
+      if (!device.path || Number(device.usagePage ?? 0) !== usagePage || Number(device.usage ?? 0) !== usage) continue;
+      const id = `hid:${device.serialNumber || device.path}`;
+      if (approved && !approved.has(id)) continue;
       const identity: DeviceIdentity = {
-        id: `hid:${device.serialNumber || device.path}`,
+        id,
         name: cleanName(device.product, 'QMK RGB Keyboard'),
         manufacturer: device.manufacturer || undefined,
         kind: 'hid',
@@ -235,10 +311,11 @@ export async function scanTransportCandidates(): Promise<TransportCandidate[]> {
     const serial = require('serialport');
     const ports = await serial.SerialPort.list();
     for (const port of ports) {
-      const usbLike = Boolean(port.vendorId || port.productId || /usbmodem|ttyacm|^com\d+$/i.test(port.path));
-      if (!port.path || !usbLike) continue;
+      if (!serialCandidateAllowed(port, options)) continue;
+      const id = `serial:${port.serialNumber || port.path}`;
+      if (approved && !approved.has(id)) continue;
       const identity: DeviceIdentity = {
-        id: `serial:${port.serialNumber || port.path}`,
+        id,
         name: cleanName(port.friendlyName || port.manufacturer, 'ZMK RGB Keyboard'),
         manufacturer: port.manufacturer || undefined,
         kind: 'serial',
@@ -249,9 +326,9 @@ export async function scanTransportCandidates(): Promise<TransportCandidate[]> {
   return dedupe(candidates);
 }
 
-export function createTransport(config: TransportConfig): Transport {
+export function createTransport(config: TransportConfig, discovery: DiscoveryPolicy = { allowSerialProbe: false }): Transport {
   if (config.kind === 'simulator') return new SimulatorTransport(config.ledCount, config.maxSlots);
-  return new AutoDiscoveryTransport(config);
+  return new AutoDiscoveryTransport(config, () => scanTransportCandidates(discovery));
 }
 
 function cleanName(value: unknown, fallback: string): string {

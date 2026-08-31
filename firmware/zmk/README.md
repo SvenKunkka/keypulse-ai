@@ -33,9 +33,20 @@ two aliases above the module still compiles but init() reports `-ENODEV`.
 KeyPulse packet arrives for that long, all slots are cleared. The host's PING
 heartbeat keeps a healthy link alive.
 
-Do not run another animation engine against the same LED strip. The exact CDC
-node and LED strip label depend on the target board/shield and must be verified
-in that keyboard's devicetree.
+Rendering is exclusive by construction: every frame zeroes the whole strip
+before applying slot colours, so unbound LEDs are always off. A `SET_SLOT` for
+an LED that another slot already claims drops the older slot first — one
+physical LED always renders exactly one conversation. Do not run another
+animation engine against the same LED strip; the exact CDC node and LED strip
+label depend on the target board/shield and must be verified in that
+keyboard's devicetree.
+
+**Host-side serial probing is off by default.** The desktop bridge only writes
+to ZMK CDC candidates after the user enables serial probing
+(`discovery.allowSerialProbe`), optionally restricted to an
+`allowedVendorIds` / `approvedDeviceIds` allowlist. Until then the module
+simply does not appear in discovery — this is intentional (zero writes to
+unknown serial devices).
 
 The host enumerates USB CDC devices and keeps only one that completes the
 KeyPulse handshake, so no serial path or VID/PID is entered. The module exposes

@@ -2,7 +2,7 @@
 
 ## Verified locally
 
-- TypeScript production build and strict type checking.
+- TypeScript production build and strict type checking (Node 20/22/24 matrix in CI).
 - Protocol encode/decode, CRC corruption, mapping, pasted-link recognition,
   automatic protocol-probed discovery, slot dispatch and device limits.
 - The C99 protocol header compiles with warnings-as-errors and shares the same
@@ -10,6 +10,11 @@
 - QMK/ZMK source structure checks and browser UI asset build.
 - Simulator handshake, automatic 87-key layout retrieval, physical-key
   selection payload and slot-command loop.
+- Safety hardening (round 0.3): write-gate semantics (no physical writes while
+  disabled, handshake re-run on enable), serial-probe allowlist policy, LED
+  uniqueness validation, Host/Origin request checks, rate limiting, token
+  rotation, capped event-id dedupe, per-state expiry overrides, adaptive HID
+  report framing for RAW_HID_BUFFER_SIZE > 32, and reconnect backoff.
 
 ## Not yet hardware-verified
 

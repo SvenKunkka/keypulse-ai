@@ -2,8 +2,18 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { defaultConfig } from '../src/config.js';
 import { KeyPulseEngine, resolveMappings } from '../src/engine.js';
-import { AgentState, Command, Effect } from '../src/protocol.js';
-import { SimulatorTransport } from '../src/transports.js';
+import { AgentState, Command, Effect, type Packet } from '../src/protocol.js';
+import { SimulatorTransport, type Transport } from '../src/transports.js';
+
+/** A transport that behaves like a physical keyboard link: the engine's write
+ *  gate must apply to it (unlike the simulator, which is exempt). */
+class FakePhysicalTransport implements Transport {
+  readonly label = 'qmk-raw-hid';
+  readonly packets: Packet[] = [];
+  async open(): Promise<void> {}
+  async write(packet: Packet): Promise<void> { this.packets.push(packet); }
+  async close(): Promise<void> {}
+}
 
 describe('conversation mapping engine', () => {
   test('wildcards and exact mappings can target different slots', () => {
@@ -91,5 +101,60 @@ describe('conversation mapping engine', () => {
     await new Promise((resolve)=>setTimeout(resolve,1300));
     assert.ok(transport.packets.some(p=>p.command===Command.SetSlot&&p.state===AgentState.Offline));
     await engine.stop();
+  });
+  test('write gate: physical transports receive no writes while disabled', async (t) => {
+    const config=defaultConfig(); // writesEnabled=false
+    config.mappings=[{id:'x',label:'x',provider:'*',session:'*',slot:0,ledIndex:0,enabled:true}];
+    const transport=new FakePhysicalTransport();
+    const engine=new KeyPulseEngine(config,transport);
+    t.after(()=>engine.stop());
+    await engine.start();
+    await engine.ingest({eventId:'e1',providerId:'codex',sessionId:'s1',state:'thinking'});
+    assert.equal(transport.packets.length,0,'no SET_SLOT may reach a physical device while the gate is closed');
+    await assert.rejects(engine.clearAll(),/写入已禁用/);
+    await assert.rejects(engine.previewKey(0),/写入已禁用/);
+  });
+  test('write gate: enabling writes mid-session triggers a fresh handshake', async (t) => {
+    const config=defaultConfig();
+    config.mappings=[{id:'x',label:'x',provider:'*',session:'*',slot:0,ledIndex:0,enabled:true}];
+    const transport=new FakePhysicalTransport();
+    const engine=new KeyPulseEngine(config,transport);
+    t.after(()=>engine.stop());
+    await engine.start();
+    await engine.ingest({eventId:'e1',providerId:'codex',sessionId:'s1',state:'thinking'});
+    assert.equal(transport.packets.length,0);
+    // mirror production: the server PUTs a validated clone, never mutating the live config
+    const next=structuredClone(config);
+    next.writesEnabled=true;
+    engine.updateConfig(next);
+    assert.ok(transport.packets.some(p=>p.command===Command.Hello),'enabling the gate re-runs the HELLO handshake');
+    await engine.ingest({eventId:'e2',providerId:'codex',sessionId:'s1',state:'done'});
+    assert.ok(transport.packets.some(p=>p.command===Command.SetSlot&&p.state===AgentState.Done));
+  });
+  test('seen event ids are capped FIFO, so an evicted id may be replayed', async (t) => {
+    const config=defaultConfig();
+    config.mappings=[{id:'x',label:'x',provider:'*',session:'*',slot:0,ledIndex:0,enabled:true}];
+    const transport=new SimulatorTransport();
+    const engine=new KeyPulseEngine(config,transport);
+    t.after(()=>engine.stop());
+    await engine.start();
+    await engine.ingest({eventId:'first',providerId:'p',sessionId:'s-first',state:'done'});
+    for(let i=0;i<10_000;i++) await engine.ingest({eventId:`evt-${i}`,providerId:'p',sessionId:`s-${i}`,state:'done'});
+    // oldest id ('first') has been evicted by the cap and is accepted again
+    assert.equal((await engine.ingest({eventId:'first',providerId:'p',sessionId:'s-first',state:'done'})).length,1);
+  });
+  test('stateTimeoutsMs overrides the active-state expiry', async (t) => {
+    const config=defaultConfig();
+    config.sessionTimeoutMs=1000;
+    config.activeTimeoutMs=1000;
+    config.stateTimeoutsMs={thinking:60_000};
+    config.mappings=[{id:'x',label:'x',provider:'*',session:'*',slot:0,ledIndex:0,enabled:true}];
+    const transport=new SimulatorTransport();
+    const engine=new KeyPulseEngine(config,transport);
+    t.after(()=>engine.stop());
+    await engine.start();
+    await engine.ingest({eventId:'e1',providerId:'codex',sessionId:'s1',state:'thinking',timestamp:Date.now()-2000});
+    await new Promise((resolve)=>setTimeout(resolve,1400)); // expireStaleSessions ticks
+    assert.equal(transport.packets.filter(p=>p.command===Command.SetSlot&&p.state===AgentState.Offline).length,0,'thinking must not expire while the override says 60s');
   });
 });

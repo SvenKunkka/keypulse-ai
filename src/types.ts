@@ -38,6 +38,28 @@ export type TransportConfig =
   | { kind: 'simulator'; ledCount: number; maxSlots: number }
   ;
 
+/** Device discovery policy. Safety-first: probing a device means WRITING a
+ *  KeyPulse HELLO frame to it, so unknown devices are never written to
+ *  unless the user explicitly opts in. */
+export interface DiscoveryPolicy {
+  /** QMK Raw HID usage page to match during discovery (default 0xFF60).
+   *  Overridable for keyboards that compile with a custom RAW_USAGE_PAGE. */
+  qmkUsagePage?: number;
+  /** QMK Raw HID usage to match during discovery (default 0x61). */
+  qmkUsage?: number;
+  /** When false (default), ZMK CDC serial candidates are never written to
+   *  for probing — zero writes to unknown serial devices. Enable only when
+   *  you trust every USB serial device on the machine. */
+  allowSerialProbe: boolean;
+  /** Optional serial vendor-ID allowlist (lowercase hex strings, e.g.
+   *  ["feed"]). When set, only serial candidates whose vendorId matches are
+   *  probed; empty list means "no VID restriction". */
+  allowedVendorIds?: string[];
+  /** Device ids the user explicitly approved. When non-empty, probing is
+   *  limited to these ids (id format: "hid:<serial|path>" / "serial:<serial|path>"). */
+  approvedDeviceIds?: string[];
+}
+
 export interface AppConfig {
   port: number;
   sessionTimeoutMs: number;
@@ -45,9 +67,16 @@ export interface AppConfig {
    *  waiting-approval / waiting-user). Keeps long tool calls lit instead of
    *  falsely flipping them to offline after sessionTimeoutMs. */
   activeTimeoutMs: number;
+  /** Per-state expiry overrides (ms); wins over session/active defaults. */
+  stateTimeoutsMs?: Partial<Record<StateName, number>>;
+  /** Master write gate. When false (default), the host never writes to a
+   *  physical keyboard — no handshake probe, no slot commands, no preview
+   *  blinks. The simulator is exempt (virtual device, harmless writes). */
+  writesEnabled: boolean;
   mappings: ConversationMapping[];
   styles: Record<StateName, StateStyle>;
   transport: TransportConfig;
+  discovery: DiscoveryPolicy;
 }
 
 export interface DeviceCapabilities {

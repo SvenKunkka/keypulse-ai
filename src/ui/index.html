@@ -9,6 +9,10 @@
     <section class="panel device-panel">
       <div class="section-head"><div><h3>键盘</h3><p>无需填写 VID、PID 或串口。只连接通过 KeyPulse 协议握手验证的 QMK/ZMK 键盘。</p></div><span id="scan-state" class="scan-dot">扫描中</span></div>
       <div id="device-detail" class="device-detail"><b>正在扫描兼容键盘…</b><span>插入刷有 KeyPulse 固件的键盘后会自动连接。</span></div>
+      <div class="gate-row">
+        <label class="gate-switch"><input id="writes" type="checkbox"><span>启用写入（连接并点亮键盘灯）</span></label>
+        <span id="gate-note" class="gate-note">默认关闭：开启前不会向任何键盘写入数据</span>
+      </div>
     </section>
 
     <section class="panel">
@@ -18,7 +22,7 @@
 
     <section class="panel"><div class="section-head"><div><h3>状态灯效</h3><p>不同颜色和动画表示对话状态；动画由键盘固件持续运行。</p></div></div><div id="styles"></div></section>
 
-    <section class="panel split"><div><h3>接入信息</h3><p>状态事件地址</p><code id="endpoint"></code><p>本机 Token</p><code id="token"></code></div><div><h3>最近识别到的对话状态</h3><div id="events" class="events">暂无</div></div></section>
+    <section class="panel split"><div><h3>接入信息</h3><p>状态事件地址</p><code id="endpoint"></code><p>本机 Token</p><code id="token"></code><button id="rotate-token" class="ghost" type="button">轮换 Token</button></div><div><h3>最近识别到的对话状态</h3><div id="events" class="events">暂无</div></div></section>
     <div class="actions"><button id="save" class="primary">保存配置</button><button id="clear">清空所有指示灯</button><span id="message"></span></div>
   </main>
 

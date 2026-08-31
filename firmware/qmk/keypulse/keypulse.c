@@ -10,6 +10,13 @@
 #ifndef KEYPULSE_HOST_TIMEOUT_MS
 #define KEYPULSE_HOST_TIMEOUT_MS 150000
 #endif
+/* When 1, every frame starts by clearing every LED in the rendered range and
+   only KeyPulse slots are lit: the keyboard's own RGB animation (rainbow etc.)
+   cannot produce a mixed, confusing picture on the unbound keys. Default 0
+   keeps the original behaviour (unbound LEDs follow the board's RGB mode). */
+#ifndef KEYPULSE_EXCLUSIVE_RENDER
+#define KEYPULSE_EXCLUSIVE_RENDER 0
+#endif
 
 typedef struct {
     bool active;
@@ -74,6 +81,9 @@ void keypulse_receive(uint8_t *data,uint8_t length) {
         uint16_t led=kp_u16(&data[7]);
         if(led>=RGB_MATRIX_LED_COUNT) return;   /* negotiated range, enforced here too */
         if(data[9]>KP_EFFECT_BREATHE) return;   /* unknown effects are rejected */
+        /* One physical LED belongs to exactly one slot: drop any other slot
+           that already claims this LED so the rendered colour is defined. */
+        for(uint8_t i=0;i<KEYPULSE_MAX_SLOTS;i++) if(i!=slot_id && slots[i].active && slots[i].led==led) memset(&slots[i],0,sizeof(slots[i]));
         kp_slot_t *s=&slots[slot_id];
         s->active=true; s->led=led; s->effect=data[9]; s->r=data[10]; s->g=data[11]; s->b=data[12];
         s->brightness=data[13]>100?100:data[13]; s->period_ms=kp_u16(&data[14]); s->state=data[16]; s->ttl_ms=kp_u32(&data[17]); s->received_at=timer_read32();
@@ -91,6 +101,9 @@ void keypulse_task(void) {
 
 void keypulse_render(uint8_t led_min,uint8_t led_max) {
     uint32_t now=timer_read32();
+#if KEYPULSE_EXCLUSIVE_RENDER
+    for(uint8_t i=led_min;i<led_max;i++) rgb_matrix_set_color(i,0,0,0);
+#endif
     for(uint8_t i=0;i<KEYPULSE_MAX_SLOTS;i++) {
         kp_slot_t *s=&slots[i]; if(!s->active || s->led<led_min || s->led>=led_max || s->led>=RGB_MATRIX_LED_COUNT) continue;
         uint8_t phase=phase_for(s,now);
