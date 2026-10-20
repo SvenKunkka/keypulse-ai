@@ -1,3 +1,7 @@
+<!-- SVENKUNKKA-README-NAV:BEGIN -->
+[中文项目说明](#project-overview-zh) · [English overview](#project-overview-en) · [维护者 X / Maintainer on X](https://x.com/Svenu1s5)
+<!-- SVENKUNKKA-README-NAV:END -->
+
 # KeyPulse AI
 
 A clean-room QMK/ZMK keyboard plugin and local desktop bridge for showing
@@ -106,3 +110,30 @@ Discovery and expiry are configurable via `config.json`:
 
 Do not flash a keyboard until its exact MCU, bootloader, LED driver, RGB index
 map and recovery procedure are confirmed. See [verification boundaries](docs/VERIFICATION.md).
+
+
+---
+
+<!-- SVENKUNKKA-PROJECT-INFO:BEGIN -->
+
+<a id="project-overview-zh"></a>
+## 中文项目说明
+
+通过 QMK/ZMK 插件与本地 Node.js 桥接，把多个 AI 编程会话状态映射到独立按键 RGB。状态变化时发送紧凑槽位命令，常亮、闪烁和呼吸节奏由键盘固件控制。
+
+**使用入口：** 运行 `npm install`、`npm run check`、`npm run dev`，打开 `http://127.0.0.1:47125`；工具事件接入见 `docs/INTEGRATIONS.md`，固件集成见对应 QMK/ZMK 文档。
+
+**范围说明：** 需逐键 RGB 且已编入 KeyPulse 模块的兼容固件；真实硬件写入默认关闭，普通厂商固件不能直接使用。实机验证边界见 `docs/VERIFICATION.md`。
+
+<a id="project-overview-en"></a>
+## English project overview
+
+Maps multiple AI coding-session states to independent per-key RGB LEDs through QMK/ZMK plugins and a local Node.js bridge. Compact slot commands update state while firmware controls solid, blink, and breathe timing.
+
+**Getting started:** Run `npm install`, `npm run check`, and `npm run dev`, then open `http://127.0.0.1:47125`. See `docs/INTEGRATIONS.md` for tool events and the QMK/ZMK guides for firmware integration.
+
+**Scope:** Requires per-key RGB and compatible firmware compiled with the KeyPulse module. Physical writes are disabled by default; ordinary vendor firmware is unsupported. See `docs/VERIFICATION.md` for hardware-validation boundaries.
+
+**仓库维护者 / Repository maintainer:** [SvenKunkka](https://github.com/SvenKunkka) · [X / Twitter](https://x.com/Svenu1s5)
+
+<!-- SVENKUNKKA-PROJECT-INFO:END -->
